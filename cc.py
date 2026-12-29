@@ -1,76 +1,56 @@
+"""Convert currencies using Fixer rates. Set FIXER_API_KEY before running."""
+import os
+from decimal import Decimal, InvalidOperation
+
 import requests
-import json
-import sys
-from pprint import pprint
 
-# API URL
-url = "http://data.fixer.io/api/latest?access_key=33ec7c73f8a4eb6b9b5b5f95118b2275"
 
-# Fetch exchange rates
-try:
-    response = requests.get(url)
-    response.raise_for_status()
-    data = response.json()
-
-    if not data["success"]:
-        print("API Error:", data["error"]["info"])
-        sys.exit()
-
-    fx = data["rates"]
-
-except requests.exceptions.RequestException as e:
-    print("Network Error:", e)
-    sys.exit()
-
-# Paste your entire currencies list here
-currencies = [
-    # ... keep your existing currencies list unchanged ...
-]
-
-def function1():
-    query = input(
-        "\nEnter amount, FROM currency, TO currency\n"
-        "Example: 100 USD INR\n"
-        "Type SHOW to display all currencies\n"
-        "Type Q to quit\n> "
-    ).strip()
-
-    if query.upper() == "Q":
-        print("Goodbye!")
-        sys.exit()
-
-    elif query.upper() == "SHOW":
-        pprint(currencies)
-        return
-
+def load_rates():
+    key = os.getenv("FIXER_API_KEY")
+    if not key:
+        raise SystemExit("Set FIXER_API_KEY before starting the converter.")
     try:
-        qty, fromC, toC = query.split()
-
-        qty = float(qty)
-        fromC = fromC.upper()
-        toC = toC.upper()
-
-        if fromC not in fx:
-            print(f"Currency '{fromC}' not found.")
-            return
-
-        if toC not in fx:
-            print(f"Currency '{toC}' not found.")
-            return
-
-        # Fixer free plan uses EUR as base currency
-        amount = round(qty * fx[toC] / fx[fromC], 2)
-
-        print(f"\n{qty} {fromC} = {amount} {toC}")
-
-    except ValueError:
-        print("Invalid input.")
-        print("Example: 100 USD INR")
-
-    except KeyError:
-        print("Unsupported currency code.")
+        response = requests.get(
+            "https://data.fixer.io/api/latest", params={"access_key": key}, timeout=12
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (requests.RequestException, ValueError):
+        raise SystemExit("Could not retrieve rates. Check your network and API plan.") from None
+    if not isinstance(data, dict) or not data.get("success") or not data.get("rates"):
+        raise SystemExit("Rates unavailable. Check your Fixer API key and quota.")
+    return data["rates"]
 
 
-# Run continuously
-while True:
-    function1()
+def convert(amount, source, target, rates):
+    amount = Decimal(amount)
+    if not amount.is_finite():
+        raise ValueError("Use a finite amount.")
+    return amount * Decimal(str(rates[target])) / Decimal(str(rates[source]))
+
+
+def main():
+    rates = load_rates()
+    print("Enter an amount and two codes (100 USD INR), SHOW for codes or Q to quit.")
+    while True:
+        try:
+            query = input("> ").strip().upper()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if query == "Q":
+            break
+        if query == "SHOW":
+            print(" ".join(sorted(rates)))
+            continue
+        try:
+            amount, source, target = query.split()
+            result = convert(amount, source, target, rates)
+            print(f"{amount} {source} = {result:.2f} {target}")
+        except KeyError:
+            print("Unknown currency. Type SHOW for available codes.")
+        except (ValueError, InvalidOperation, ArithmeticError):
+            print("Invalid input or rate. Example: 100 USD INR")
+
+
+if __name__ == "__main__":
+    main()
